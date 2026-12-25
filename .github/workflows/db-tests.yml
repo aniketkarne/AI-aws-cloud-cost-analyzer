@@ -1,0 +1,72 @@
+name: db-tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    name: db contract tests (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install pytest
+
+      # No MySQL service here: the live tests skip unless AUDIT_MYSQL_HOST is
+      # set, so this job runs the offline contract tests only. The migration
+      # and idempotency behaviour is covered by the opt-in live tests.
+      - name: Run tests
+        run: python -m pytest tests/test_db.py -v
+
+  mysql:
+    name: db live tests (MySQL 8)
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: rootpw
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -prootpw"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install pytest
+
+      - name: Run live tests
+        env:
+          AUDIT_MYSQL_HOST: 127.0.0.1
+          AUDIT_MYSQL_PORT: "3306"
+          AUDIT_MYSQL_USER: root
+          AUDIT_MYSQL_PASS: rootpw
+        run: python -m pytest tests/test_db.py -v
